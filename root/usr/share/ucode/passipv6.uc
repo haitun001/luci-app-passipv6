@@ -2,11 +2,12 @@
 
 import * as fs from 'fs';
 import { cursor } from 'uci';
-import { connect } from 'ubus';
+import { connect, error as ubusError } from 'ubus';
 
 const runDir = '/var/run/passipv6';
 const checkpoint = '/etc/passipv6/last-good.json';
 const raActive = runDir + '/ra-active.json';
+const emptyRules = 'destroy table inet passipv6\ndestroy table bridge passipv6\n';
 
 function normalizeMac(value) {
 	if (type(value) != 'string' || !match(value, /^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$/))
@@ -21,18 +22,22 @@ function normalizeConfig(value) {
 	if (type(value) != 'object' || type(value.network) != 'string' ||
 	    !match(value.network, /^[a-zA-Z0-9_]{1,32}$/))
 		die('Invalid managed network');
+	let enabled = value.enabled ?? true;
+	if (enabled !== true && enabled !== false && enabled !== '1' && enabled !== '0')
+		die('Invalid enable setting');
 	let macs = value.mac ?? [];
 	if (type(macs) == 'string') macs = [macs];
 	if (type(macs) != 'array' || length(macs) > 4096)
 		die('Invalid MAC allowlist');
 	let unique = {};
 	for (let mac in macs) unique[normalizeMac(mac)] = true;
-	return { network: value.network, mac: sort(keys(unique)) };
+	return { enabled: enabled === true || enabled === '1', network: value.network, mac: sort(keys(unique)) };
 }
 
 function readConfig() {
 	let uci = cursor();
 	return normalizeConfig({
+		enabled: uci.get('passipv6', 'main', 'enabled'),
 		network: uci.get('passipv6', 'main', 'network'),
 		mac: uci.get('passipv6', 'main', 'mac')
 	});
@@ -74,9 +79,9 @@ function checkOffload(context, ruleset, hardware) {
 	}
 }
 
-function context(config) {
+function context(config, validate) {
 	let uci = cursor();
-	uci.foreach('dhcp', 'dhcp', section => {
+	if (validate) uci.foreach('dhcp', 'dhcp', section => {
 		if (section.interface == config.network && (section.ra == 'relay' || section.ra == 'hybrid'))
 			die('RA relay and hybrid modes are not supported');
 	});
@@ -93,7 +98,7 @@ function context(config) {
 		ports[safeInterface(port)] = true;
 	let result = { bridge, ports: sort(keys(ports)) };
 	result.devices = filter([bridge, ...result.ports], device => fs.stat(`/sys/class/net/${device}`) != null);
-	checkOffload(result, json(command('/usr/sbin/nft -j list flowtables 2>/dev/null')),
+	if (validate) checkOffload(result, json(command('/usr/sbin/nft -j list flowtables 2>/dev/null')),
 		uci.get('firewall', '@defaults[0]', 'flow_offloading_hw'));
 	return result;
 }
@@ -105,6 +110,7 @@ function elements(values, quoted) {
 
 function renderRules(config, ctx) {
 	config = normalizeConfig(config);
+	if (!config.enabled) return emptyRules;
 	let bridge = safeInterface(ctx.bridge);
 	let ports = map(ctx.ports, safeInterface);
 	let devices = map(ctx.devices, safeInterface);
@@ -153,9 +159,9 @@ function writeAtomic(path, data) {
 function check(helper) {
 	helper ??= '/usr/libexec/passipv6-ra';
 	if (!match(helper, /^\/[a-zA-Z0-9_./-]+$/)) die('Invalid RA helper path');
-	let config = fs.stat('/etc/config/passipv6') ? readConfig() : { network: 'lan', mac: [] };
-	let ctx = context(config);
-	if (index(ctx.devices, ctx.bridge) < 0 || !length(ctx.ports))
+	let config = fs.stat('/etc/config/passipv6') ? readConfig() : normalizeConfig({ network: 'lan', mac: [] });
+	let ctx = config.enabled ? context(config, true) : null;
+	if (config.enabled && (index(ctx.devices, ctx.bridge) < 0 || !length(ctx.ports)))
 		die('The managed LAN bridge must be available');
 	let pipe = fs.popen('/usr/sbin/nft --check --file -', 'w');
 	if (!pipe) die('Unable to check nftables support');
@@ -164,6 +170,7 @@ function check(helper) {
 	let code = pipe.close();
 	if (written != length(rules) || code != 0)
 		die('The kernel or nftables does not support the required IPv6 filtering rules');
+	if (!config.enabled) return true;
 	pipe = fs.popen(`'${helper}' check`, 'w');
 	if (!pipe) die('Unable to check RA delivery support');
 	let snapshot = sprintf('%J', { bridge: ctx.bridge, mac: config.mac, generation: 1 });
@@ -184,6 +191,13 @@ function nftApply(text) {
 function ownTable(family) {
 	try { return json(command(`/usr/sbin/nft -j list table ${family} passipv6 2>/dev/null`)); }
 	catch (e) { return null; }
+}
+
+function tablesAbsent() {
+	let entries = json(command('/usr/sbin/nft -j list tables')).nftables;
+	if (type(entries) != 'array') die('Unable to inspect nftables');
+	return !length(filter(entries, entry => entry.table?.name == 'passipv6' &&
+		index(['inet', 'bridge'], entry.table.family) >= 0));
 }
 
 function tableMacs(table) {
@@ -208,6 +222,65 @@ function raCommand(action) {
 function raStatus() {
 	try { return raCommand('status'); }
 	catch (e) { return { ready: false, error: e.message }; }
+}
+
+function serviceCall(method, data) {
+	let bus = connect();
+	if (!bus) die('Unable to contact the service manager');
+	let result = bus.call('service', method, data);
+	let failure = ubusError();
+	bus.disconnect();
+	if (failure) die('Unable to update the RA service: ' + failure);
+	return result ?? {};
+}
+
+function helperRunning() {
+	if (serviceCall('list', { name: 'passipv6' }).passipv6?.instances?.ra?.running) return true;
+	for (let path in fs.glob('/proc/[0-9]*/cmdline') ?? []) {
+		let args = split(fs.readfile(path) ?? '', chr(0));
+		if ((args[0] == '/usr/libexec/passipv6-ra' && args[1] == 'daemon') ||
+		    (args[0] == '/bin/sh' && args[1] == '/usr/share/passipv6/daemon.sh')) return true;
+	}
+	return false;
+}
+
+function waitStopped() {
+	for (let attempt = 0; attempt < 50; attempt++) {
+		if (!helperRunning()) return;
+		sleep(100);
+	}
+	die('RA service did not stop');
+}
+
+function setService(enabled, network) {
+	let program = enabled ? command('sha256sum /usr/libexec/passipv6-ra /usr/share/passipv6/daemon.sh') : null;
+	let old = serviceCall('list', { name: 'passipv6' }).passipv6?.instances?.ra;
+	if (enabled && old && old.data?.program != program) {
+		serviceCall('delete', { name: 'passipv6', instance: 'ra' });
+		waitStopped();
+	}
+	let triggers = [];
+	for (let package in enabled ? ['passipv6', 'network', 'firewall'] : ['passipv6'])
+		push(triggers, ['config.change', ['if', ['eq', 'package', package],
+			['run_script', '/etc/init.d/passipv6', 'reload']], 1000]);
+	if (enabled) push(triggers, ['interface.*', ['if', ['eq', 'interface', network],
+		['run_script', '/etc/init.d/passipv6', 'reload']], 1000]);
+	// procd owns this object; calling it never re-enters rpcd or an init-script lock.
+	serviceCall('set', {
+		name: 'passipv6', script: '/etc/init.d/passipv6', triggers,
+		instances: enabled ? { ra: {
+			command: ['/bin/sh', '/usr/share/passipv6/daemon.sh'],
+			file: ['/usr/libexec/passipv6-ra', '/usr/share/passipv6/daemon.sh'],
+			respawn: ['3600', '2', '0'], term_timeout: 2, stdout: true, stderr: true,
+			data: { program }
+		} } : {}
+	});
+}
+
+function stopService() {
+	if (serviceCall('list', { name: 'passipv6' }).passipv6)
+		serviceCall('delete', { name: 'passipv6' });
+	waitStopped();
 }
 
 function policyMatches(inet, bridge, ctx) {
@@ -282,7 +355,7 @@ function reload() {
 	let config, ctx, failure;
 	try {
 		config = readConfig();
-		ctx = context(config);
+		ctx = config.enabled ? context(config, true) : null;
 	} catch (e) {
 		failure = e.message;
 		if (ownTable('inet') && ownTable('bridge')) {
@@ -290,31 +363,42 @@ function reload() {
 			die(failure);
 		}
 		config = normalizeConfig(previous ?? { network: 'lan', mac: [] });
-		ctx = context(config);
+		ctx = config.enabled ? context(config, true) : null;
 	}
 	let oldState = readJSON(runDir + '/status.json') ?? {};
 	let oldRa = fs.readfile(raActive);
-	let rollback = 'destroy table inet passipv6\ndestroy table bridge passipv6\n';
+	let rollback = emptyRules;
 	for (let family in ['inet', 'bridge'])
 		if (ownTable(family)) rollback += command(`/usr/sbin/nft -s list table ${family} passipv6`);
 	let installed = false, checkpointChanged = false;
 	try {
-		// Install the multicast guard even when netifd has not created the bridge yet.
-		if (index(ctx.devices, ctx.bridge) < 0) {
-			if (!ownTable('inet') || !ownTable('bridge')) nftApply(renderRules(config, ctx));
-			die('The managed LAN bridge is not available yet');
-		}
 		let changed = !same(previous, config);
 		if (changed) writeAtomic(checkpoint + '.pending', sprintf('%J', config));
-		let snapshot = { bridge: ctx.bridge, mac: config.mac, generation: (readJSON(raActive)?.generation ?? 0) + 1 };
-		writeAtomic(runDir + '/ra-candidate.json', sprintf('%J', snapshot));
-		raCommand('prepare');
-		nftApply(renderRules(config, ctx));
-		installed = true;
-		writeAtomic(raActive, sprintf('%J', snapshot));
-		raCommand('commit');
-		let ready = raStatus();
-		if (!ready.ready || !same(ready.config, snapshot)) die('RA delivery could not be confirmed');
+		if (config.enabled) {
+			setService(true, config.network);
+			// Install the multicast guard even when netifd has not created the bridge yet.
+			if (index(ctx.devices, ctx.bridge) < 0) {
+				if (!ownTable('inet') || !ownTable('bridge')) nftApply(renderRules(config, ctx));
+				die('The managed LAN bridge is not available yet');
+			}
+			let snapshot = { bridge: ctx.bridge, mac: config.mac, generation: (readJSON(raActive)?.generation ?? 0) + 1 };
+			writeAtomic(runDir + '/ra-candidate.json', sprintf('%J', snapshot));
+			raCommand('prepare');
+			nftApply(renderRules(config, ctx));
+			installed = true;
+			writeAtomic(raActive, sprintf('%J', snapshot));
+			raCommand('commit');
+			let ready = raStatus();
+			if (!ready.ready || !same(ready.config, snapshot)) die('RA delivery could not be confirmed');
+		} else {
+			if (!tablesAbsent()) nftApply(emptyRules);
+			installed = true;
+			setService(false, config.network);
+			waitStopped();
+			if (fs.stat(raActive) && !fs.unlink(raActive)) die('Unable to clear the RA snapshot');
+			fs.unlink(runDir + '/ra-candidate.json');
+			if (!tablesAbsent()) die('IPv6 filtering is still present');
+		}
 		if (changed && !fs.rename(checkpoint + '.pending', checkpoint))
 			die('Policy is active but recovery state could not be committed');
 		checkpointChanged = changed;
@@ -327,14 +411,27 @@ function reload() {
 		if (installed) {
 			try {
 				nftApply(rollback);
-				if (oldRa != null) { writeAtomic(raActive, oldRa); raCommand('restore'); }
-				else { fs.unlink(raActive); raCommand('clear'); }
+				if (oldRa != null) {
+					writeAtomic(raActive, oldRa);
+					writeAtomic(runDir + '/ra-candidate.json', oldRa);
+					setService(true, previous?.network ?? config.network);
+					raCommand('prepare');
+					raCommand('restore');
+				} else {
+					fs.unlink(raActive);
+					setService(false, previous?.network ?? config.network);
+					waitStopped();
+				}
 				if (checkpointChanged) {
 					if (previous != null) writeAtomic(checkpoint, sprintf('%J', previous));
 					else fs.unlink(checkpoint);
 				}
 			} catch (recovery) { message += '; recovery failed: ' + recovery.message; }
+		} else if (previous?.enabled === false) {
+			try { setService(false, previous.network); waitStopped(); }
+			catch (recovery) { message += '; recovery failed: ' + recovery.message; }
 		}
+		fs.unlink(checkpoint + '.pending');
 		oldState.error = message;
 		writeAtomic(runDir + '/status.json', sprintf('%J', oldState));
 		die(message);
@@ -345,9 +442,10 @@ function reload() {
 
 function remove() {
 	fs.mkdir(runDir, 0700);
+	stopService();
 	fs.unlink(raActive);
 	try { raCommand('clear'); } catch (ignored) {}
-	nftApply('destroy table inet passipv6\ndestroy table bridge passipv6\n');
+	nftApply(emptyRules);
 	let uci = cursor();
 	if (uci.get('firewall', 'passipv6', 'path') == '/usr/share/passipv6/firewall.include') {
 		uci.delete('firewall', 'passipv6');
@@ -362,8 +460,21 @@ function status() {
 	let inet = ownTable('inet'), bridge = ownTable('bridge');
 	let imac = tableMacs(inet), bmac = tableMacs(bridge);
 	let config, ctx, error = state.error;
-	try { config = readConfig(); ctx = context(config); }
+	try { config = readConfig(); ctx = config.enabled ? context(config, true) : null; }
 	catch (e) { error = e.message; }
+	if (config && !config.enabled) {
+		let stopped = false;
+		try {
+			stopped = tablesAbsent() && !helperRunning() && !fs.stat(raActive) &&
+				!serviceCall('list', { name: 'passipv6' }).passipv6?.instances?.ra;
+		} catch (e) { error = e.message; }
+		return {
+			enabled: false, active: !!(inet || bridge), ra_ready: false,
+			applied: !!(stopped && !error && same(config, last)),
+			mac: last?.mac ?? [], network: config.network,
+			error: error ?? null, applied_at: state.applied_at ?? null
+		};
+	}
 	let live = ctx && index(ctx.devices, ctx.bridge) >= 0;
 	let active = live && policyMatches(inet, bridge, ctx) &&
 		imac != null && same(imac, bmac) && same(imac, last?.mac);
@@ -372,6 +483,7 @@ function status() {
 		snapshot.bridge == ctx?.bridge && same(snapshot.mac, imac));
 	if (!error && !raReady) error = ra.error ?? 'Router advertisement delivery is not ready';
 	return {
+		enabled: config?.enabled ?? true,
 		active: !!active,
 		ra_ready: raReady,
 		applied: !!(active && raReady && !error && same(config, last) && same(ctx, state.context)),
@@ -432,7 +544,9 @@ function parseLeases(content, now) {
 }
 
 function devices() {
-	let config = readConfig(), ctx = context(config);
+	let config = readConfig(), ctx;
+	try { ctx = context(config, false); }
+	catch (e) { return { devices: mergeDevices({}, [], [], [], config.mac, []) }; }
 	let uci = cursor(), hints = {}, leases = [], leasefiles = {};
 	uci.foreach('dhcp', 'dnsmasq', section => {
 		leasefiles[section.leasefile ?? '/tmp/dhcp.leases'] = true;
@@ -478,4 +592,4 @@ function devices() {
 	return { devices: mergeDevices(hints, leases, neighbors, macs, config.mac, own) };
 }
 
-export { normalizeMac, normalizeConfig, checkOffload, renderRules, check, reload, remove, status, mergeDevices, devices, parseLeases };
+export { normalizeMac, normalizeConfig, checkOffload, renderRules, check, reload, remove, stopService, status, mergeDevices, devices, parseLeases };

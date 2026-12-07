@@ -23,6 +23,8 @@ return view.extend({
 		this.generation = 0;
 		this.storageKey = 'passipv6.apply.' + L.env.sessionid;
 		this.saved = macList(uci.get('passipv6', 'main', 'mac'));
+		this.savedEnabled = uci.get('passipv6', 'main', 'enabled') !== '0';
+		this.enabled = this.savedEnabled;
 		this.selected = new Set(this.saved);
 		this.rows = new Map();
 		this.lastStatus = data[2];
@@ -32,6 +34,7 @@ return view.extend({
 			const pending = JSON.parse(sessionStorage.getItem(this.storageKey));
 			if (pending && pending.kind === 'apply' && Number.isFinite(pending.expires) && Array.isArray(pending.target)) {
 				pending.target = macList(pending.target);
+				pending.enabled = pending.enabled !== false;
 				this.operation = pending;
 				this.armTimeout();
 			}
@@ -49,6 +52,15 @@ return view.extend({
 		this.error = E('p', { 'role': 'alert', 'aria-atomic': 'true', 'hidden': true });
 		this.body = E('tbody');
 		this.empty = E('p', {}, _('No devices have been discovered yet.'));
+		this.enableCheckbox = E('input', {
+			'type': 'checkbox', 'id': 'passipv6-enabled', 'disabled': this.writable && !this.operation ? null : true,
+			'change': L.bind(function(ev) {
+				this.enabled = ev.target.checked;
+				this.actionError = '';
+				this.updateStatus(this.lastStatus);
+			}, this)
+		});
+		this.enableCheckbox.checked = this.enabled;
 		const table = E('table', { 'class': 'table', 'aria-describedby': 'passipv6-description' }, [
 			E('caption', {}, _('LAN devices and IPv6 Internet permissions')),
 			E('thead', {}, E('tr', { 'class': 'tr' }, [
@@ -72,7 +84,9 @@ return view.extend({
 				.passipv6-actions button:focus-visible{outline:2px solid #111;outline-offset:2px;box-shadow:0 0 0 4px #fff}
 			`),
 			E('h2', {}, 'PassIPV6'),
-			E('p', { 'id': 'passipv6-description' }, _('Only selected devices may access other networks using IPv6. Communication between LAN devices and IPv4 remain available.')),
+			E('label', { 'for': 'passipv6-enabled' }, [this.enableCheckbox, _('Enable PassIPV6')]),
+			E('p', {}, _('When disabled, PassIPV6 leaves the router operating with its original network settings. Your allowlist is kept and can still be edited.')),
+			E('p', { 'id': 'passipv6-description' }, _('When enabled, only selected devices may access other networks using IPv6. Communication between LAN devices and IPv4 remain available.')),
 			E('p', {}, _('Unselected devices may still have IPv6 addresses for local communication. These addresses do not grant access to other networks.')),
 			E('p', {}, _('After upgrading or changing IPv6 permissions, reconnect affected devices once to refresh their network settings.')),
 			E('p', {}, _('Devices refresh every 5 seconds. Offline allowlist entries are kept.')),
@@ -103,7 +117,7 @@ return view.extend({
 		this.generation++;
 		this.actionError = '';
 		this.operation = {
-			kind: kind, target: Array.from(this.selected).sort(), committed: false,
+			kind: kind, enabled: this.enabled, target: Array.from(this.selected).sort(), committed: false,
 			expires: Date.now() + ((L.env.apply_rollback || 90) + (L.env.apply_holdoff || 4) + 10) * 1000
 		};
 		this.armTimeout();
@@ -123,6 +137,7 @@ return view.extend({
 	},
 
 	setBusy: function(busy) {
+		this.enableCheckbox.disabled = !this.writable || busy;
 		for (const row of this.rows.values()) row.checkbox.disabled = !this.writable || busy;
 		if (this.footer) this.footer.querySelectorAll('button').forEach(button => { button.disabled = !this.writable || busy; });
 	},
@@ -179,7 +194,9 @@ return view.extend({
 		this.lastStatus = status;
 		if (this.operation && this.operation.kind === 'apply' && this.operation.committed) {
 			if (status.error) { this.finishOperation(status.error); return; }
-			if (status.active && status.applied && status.ra_ready !== false && JSON.stringify(this.operation.target) === JSON.stringify(macList(status.mac))) {
+			if (status.applied && this.operation.enabled === (status.enabled !== false) &&
+			    JSON.stringify(this.operation.target) === JSON.stringify(macList(status.mac)) &&
+			    (this.operation.enabled ? status.active && status.ra_ready !== false : !status.active && !status.ra_ready)) {
 				this.finishOperation();
 				return;
 			}
@@ -188,8 +205,13 @@ return view.extend({
 		let text;
 		if (this.operation) text = this.operation.kind === 'apply' ? _('Saving and applying changes…') : _('Saving changes…');
 		else if (this.actionError) text = _('The operation did not complete.');
-		else if (JSON.stringify(selected) !== JSON.stringify(this.saved)) text = _('Unsaved changes.');
+		else if (this.enabled !== this.savedEnabled || JSON.stringify(selected) !== JSON.stringify(this.saved)) text = _('Unsaved changes.');
 		else if (status.error) text = _('The policy could not be applied. Check the error below.');
+		else if (this.enabled !== (status.enabled !== false) || (status.enabled === false &&
+		         (!status.applied || JSON.stringify(selected) !== JSON.stringify(macList(status.mac)))))
+			text = _('Saved. Not yet applied.');
+		else if (status.enabled === false && status.applied && !status.active && !status.ra_ready)
+			text = _('PassIPV6 is disabled. The router uses its original network settings.');
 		else if (status.ra_ready === false) text = _('IPv6 network settings could not be applied.');
 		else if (!status.active) text = _('IPv6 protection is not active.');
 		else if (!status.applied || JSON.stringify(selected) !== JSON.stringify(macList(status.mac)))
@@ -218,11 +240,13 @@ return view.extend({
 	},
 
 	saveSelection: function(selected, operation) {
+		uci.set('passipv6', 'main', 'enabled', operation.enabled ? '1' : '0');
 		if (selected.length) uci.set('passipv6', 'main', 'mac', selected);
 		else uci.unset('passipv6', 'main', 'mac');
 		return uci.save().then(L.bind(function() {
 			if (this.operation !== operation) return;
 			this.saved = selected;
+			this.savedEnabled = operation.enabled;
 			this.updateStatus(this.lastStatus);
 			return ui.changes.init();
 		}, this));
@@ -278,6 +302,8 @@ return view.extend({
 		if (this.operation) return Promise.resolve();
 		this.actionError = '';
 		this.selected = new Set(this.saved);
+		this.enabled = this.savedEnabled;
+		this.enableCheckbox.checked = this.enabled;
 		for (const [mac, row] of this.rows) row.checkbox.checked = this.selected.has(mac);
 		this.updateStatus(this.lastStatus);
 		return Promise.resolve();

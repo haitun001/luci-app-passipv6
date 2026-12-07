@@ -9,6 +9,15 @@ function rejects(fn, message) {
 
 let normalized = policy.normalizeConfig({ network: 'lan', mac: ['02:AA:00:00:00:01', '02:aa:00:00:00:01'] });
 assert(length(normalized.mac) == 1 && normalized.mac[0] == '02:aa:00:00:00:01', 'normalize/deduplicate');
+assert(normalized.enabled, 'Legacy configurations default to enabled');
+for (let enabled in [false, '0']) {
+	let config = policy.normalizeConfig({ enabled, network: 'lan', mac: normalized.mac });
+	assert(!config.enabled && length(config.mac) == 1, 'Disable preserves the allowlist');
+	assert(policy.renderRules(config, null) == 'destroy table inet passipv6\ndestroy table bridge passipv6\n',
+		'Disable removes only the owned tables without requiring a bridge');
+}
+for (let enabled in ['', 'false', 'yes', 0, 1, [], {}])
+	rejects(() => policy.normalizeConfig({ enabled, network: 'lan' }), 'Invalid enable setting');
 for (let mac in ['00:00:00:00:00:00', 'ff:ff:ff:ff:ff:ff', '01:00:5e:00:00:01', '02:00:00:00:00:01\n', '$(id)', null])
 	rejects(() => policy.normalizeMac(mac), 'invalid MAC must be rejected');
 rejects(() => policy.normalizeConfig({ network: "lan';reboot", mac: [] }), 'network injection');

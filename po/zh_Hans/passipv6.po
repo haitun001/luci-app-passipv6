@@ -52,8 +52,17 @@ msgstr "暂未发现设备。"
 msgid "Not known"
 msgstr "尚未知晓"
 
-msgid "Only selected devices may access other networks using IPv6. Communication between LAN devices and IPv4 remain available."
-msgstr "只有勾选的设备可以通过 IPv6 访问其他网络。局域网设备之间的通信和 IPv4 继续可用。"
+msgid "Enable PassIPV6"
+msgstr "启用 PassIPV6"
+
+msgid "When disabled, PassIPV6 leaves the router operating with its original network settings. Your allowlist is kept and can still be edited."
+msgstr "禁用后，路由器按原有网络配置运行。白名单会保留，仍可编辑。"
+
+msgid "When enabled, only selected devices may access other networks using IPv6. Communication between LAN devices and IPv4 remain available."
+msgstr "启用后，只有勾选的设备可以通过 IPv6 访问其他网络。局域网设备之间的通信和 IPv4 继续可用。"
+
+msgid "PassIPV6 is disabled. The router uses its original network settings."
+msgstr "PassIPV6 已禁用，路由器按原有网络配置运行。"
 
 msgid "Permission denied."
 msgstr "没有操作权限。"

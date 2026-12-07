@@ -63,7 +63,9 @@ if [ -n "$previous" ]; then
 	[ "$(uci -q export passipv6)" = "$previous" ] ||
 		fail 'Configuration changed during installation. Review the current allowlist.'
 fi
-ucode -e 'import { status } from "passipv6"; let s = status(); if (!s.active || !s.applied) { warn(s.error ?? "IPv6 protection is not active", "\n"); exit(1); }' ||
-	fail 'The package is installed, but the active policy could not be verified.'
-printf 'PassIPV6 %s-r%s installed and active. Open Services > PassIPV6 in LuCI.\n' "$VERSION" "$REVISION"
-printf 'Reconnect affected devices once to refresh cached IPv6 routes and DNS settings.\n'
+state=$(ucode -e 'import { status } from "passipv6"; let s = status(); if (!s.applied || (s.enabled ? !s.active || !s.ra_ready : s.active || s.ra_ready)) { warn(s.error ?? "The requested state is not applied", "\n"); exit(1); } print(s.enabled ? "enabled" : "disabled");') ||
+	fail 'The package is installed, but the requested state could not be verified.'
+printf 'PassIPV6 %s-r%s installed and %s. Open Services > PassIPV6 in LuCI.\n' "$VERSION" "$REVISION" "$state"
+if [ "$state" = enabled ]; then
+	printf 'Reconnect affected devices once to refresh cached IPv6 routes and DNS settings.\n'
+fi

@@ -4,9 +4,14 @@
 [Releases](https://github.com/haitun001/luci-app-passipv6/releases) · [Apache-2.0](LICENSE)
 
 原生 LuCI IPv6 MAC 白名单插件，入口为 **服务 → PassIPV6**。
-勾选允许通过 IPv6 访问其他网络的设备，然后保存并应用。IPv4 和同一 LAN 设备之间的通信继续可用。
+勾选 **启用 PassIPV6**，选择允许通过 IPv6 访问其他网络的设备，然后保存并应用。IPv4 和同一 LAN 设备之间的通信继续可用。
+取消勾选并保存应用后，插件撤除自己的过滤规则并停止 RA 辅助进程，路由器按原有配置运行。
+禁用时白名单会保留且仍可编辑；仅“保存”不会切换实际状态。
 
-**1.2.0：保留局域网 IPv6 通信与设备发现，继续按白名单限制 IPv6 路由访问。**
+**1.3.0：增加“启用 PassIPV6”总开关，支持完整停用并保留白名单。**
+旧配置缺少开关时按启用处理；首次安装仍默认启用、白名单为空。升级和重装保留已有开关状态。
+
+1.2.0 起保留局域网 IPv6 通信与设备发现，继续按白名单限制 IPv6 路由访问。
 这明确改变了旧版对跨 LAN 桥端口 IPv6 通信的全面封锁：未勾选设备也可在同一 LAN 内通信。
 RA 和 DHCPv6 配置分发仍受限制，未勾选设备不能经路由器访问其他 IPv6 网络。
 已验证从 1.0.2 直接升级并保留配置。实体 HomePod 播放验收仍待完成，详见验证记录。
@@ -45,7 +50,7 @@ RA 和 DHCPv6 配置分发仍受限制，未勾选设备不能经路由器访问
 ## 一条命令安装、升级或重装
 
 **首次安装白名单为空，LAN IPv6 默认受限。请通过 IPv4 管理连接执行。**
-升级和重复安装保留已有白名单、接口设置和恢复配置。
+升级和重复安装保留已有白名单、启用状态、接口设置和恢复配置。
 
 以下命令安装最新正式版。先完整下载安装脚本，再执行；脚本固定下载自己对应
 Release 的两个 APK，验证 SHA-256，检查实际兼容性，最后核验运行状态。
@@ -68,7 +73,7 @@ Release 的两个 APK，验证 SHA-256，检查实际兼容性，最后核验运
 apk del luci-i18n-passipv6-zh-cn luci-app-passipv6
 ```
 
-卸载删除插件的规则和具名 include。单独停止 init 服务不会解除已生效的保护；
+卸载删除插件的规则和具名 include。关闭插件请取消勾选总开关并保存应用；单独停止 init 服务不会解除已生效的保护。
 已有配置和恢复文件可能作为配置文件保留。
 
 ## 工作方式与边界
@@ -93,6 +98,10 @@ IPv6 配置可能无法续期，不会通过重新放开组播掩盖故障。
 的通信和其他设备私自发出的通告无法由此插件完全控制。MAC 白名单不等同于设备身份认证，
 也不能阻止同一 LAN 内的其他主机充当代理。设备发现还依赖 AP 和客户端允许组播；不能将
 路由器的规则语法检查等同于所有投屏、音频或智能家居应用均已兼容。
+
+总开关存为 `passipv6.main.enabled`（`1` 启用、`0` 禁用，缺省启用）。禁用状态下，
+开机、防火墙重载及热插拔不会重新启用过滤或 RA 进程；只保留配置管理所需的触发入口。
+启用时检查实际过滤能力，禁用不要求桥设备、RA 或 offload 满足启用条件。
 
 配置保存在 `/etc/config/passipv6`，最近成功配置为
 `/etc/passipv6/last-good.json`。设备轮询不写闪存，配置未变时重载也不重复写恢复备份。
@@ -127,7 +136,7 @@ PASSIPV6_SDK=/path/to/immortalwrt-sdk sh tools/build.sh
 ```
 
 CI 对 main 和 PR 执行测试及构建；推送与 `PKG_VERSION` 一致的版本标签，例如
-`1.2.0`，才发布 Release。正式 Release 不覆盖原有版本，修正后递增版本。
+`1.3.0`，才发布 Release。正式 Release 不覆盖原有版本，修正后递增版本。
 构建基线为官方 ImmortalWrt 25.12.1 SDK；依赖仅为原生运行时。
 产物为主 APK、中文 APK、版本固定的安装脚本和 SHA256SUMS。
 
@@ -138,12 +147,16 @@ CI 对 main 和 PR 执行测试及构建；推送与 `PKG_VERSION` 一致的版�
 ## English
 
 PassIPV6 is a native LuCI IPv6 MAC allowlist under **Services → PassIPV6**.
-Only selected LAN devices may reach other networks using IPv6 through the router.
+Select **Enable PassIPV6** and Save & Apply to enforce the IPv6 allowlist.
+Uncheck it and apply to remove the plugin tables and stop its RA helper. The router then uses
+its original network configuration. The allowlist remains editable while disabled; Save alone
+does not change the running state. Missing enable settings default to enabled for compatibility.
+When enabled, only selected LAN devices may reach other networks using IPv6 through the router.
 IPv4 and IPv6 communication between devices on the same LAN remain available.
 The page supports English and Simplified Chinese, keyboard access and screen-reader announcements.
 
 The installer above installs, upgrades or reinstalls the latest stable release while preserving
-the existing allowlist. Use an IPv4 management connection: a first installation starts with an
+the existing allowlist and enable setting. Use an IPv4 management connection: a first installation starts with an
 empty allowlist. It requires x86/64 ImmortalWrt 25.12.1 or newer stable releases, the native LuCI,
 ucode, ip-full and libjson-c runtime, and compatible nftables bridge/ingress filtering. Runtime checks
 are mandatory; hardware offload and direct bridge-port flowtable offload are unsupported.

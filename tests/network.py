@@ -142,6 +142,17 @@ print(json.dumps(frames),flush=True)
     assert not ra_default('p6a') and not ra_default('p6b')
     print('PASS: empty allowlist and reconnect leave clients without advertised IPv6 routes or DNS', flush=True)
 
+    run([HELPER, 'clear'], 'p6r')
+    disabled = run(['sh', str(ROOT / 'tests/ucode.sh'), str(ROOT / 'tests/render.uc'),
+                    json.dumps({'enabled': False, 'network': 'lan', 'mac': [WHITE]}), 'null']).stdout
+    run(['nft', '-c', '-f', '-'], 'p6r', input=disabled)
+    nft(disabled)
+    allowed, denied = observe()
+    assert len(allowed) == len(denied) == 1, 'Native multicast RA must reach both clients when disabled'
+    assert ra_default('p6a') and ra_default('p6b')
+    ping('p6b', 'fd43::2')
+    print('PASS: disabled rules restore native multicast RA and denied-client routed IPv6', flush=True)
+
 
 def dhcpv6(tmp, processes):
     processes.append(subprocess.Popen(['ip', 'netns', 'exec', 'p6r', 'dnsmasq',
@@ -176,6 +187,13 @@ print('LEASE',socket.inet_ntop(socket.AF_INET6,assigned[:16]))
     assert 'LEASE fd42:' in run(['python3', '-c', client, WHITE], 'p6a').stdout
     assert run(['python3', '-c', client, BLACK], 'p6b').stdout.strip() == 'BLOCKED'
     print('PASS: authorized client obtains a DHCPv6 lease; denied client receives no offer', flush=True)
+    run([HELPER, 'clear'], 'p6r')
+    nft(run(['sh', str(ROOT / 'tests/ucode.sh'), str(ROOT / 'tests/render.uc'),
+             json.dumps({'enabled': False, 'network': 'lan', 'mac': [WHITE]}), 'null']).stdout)
+    assert 'LEASE fd42:' in run(['python3', '-c', client, BLACK], 'p6b').stdout
+    policy([WHITE])
+    assert run(['python3', '-c', client, BLACK], 'p6b').stdout.strip() == 'BLOCKED'
+    print('PASS: disable restores denied-client DHCPv6 leases; re-enable blocks allocation again', flush=True)
 
 
 def tcp_stream(tmp, processes):

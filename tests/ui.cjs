@@ -50,8 +50,8 @@ async function fixture(options = {}) {
     return state.getStatus ? state.getStatus() : state.status;
   } };
   w.uci = {
-    load: async () => {}, get: () => state.stored,
-    set: (pkg, section, option, value) => { state.stored = value; },
+    load: async () => {}, get: (pkg, section, option) => option === 'enabled' ? state.enabled : state.stored,
+    set: (pkg, section, option, value) => { if (option === 'enabled') state.enabled = value; else state.stored = value; },
     unset: () => { state.stored = []; },
     save: async () => { state.saved++; if (state.save) await state.save(); },
     changes: async () => state.changes
@@ -64,8 +64,8 @@ async function fixture(options = {}) {
   if (options.pending) w.sessionStorage.setItem('passipv6.apply.test-session', JSON.stringify(options.pending));
   const page = w.eval('(function(){' + source + '\n})()');
   w.document.querySelector('main').append(page.render(await page.load()), page.addFooter());
-  return { w, page, state, checkbox: w.document.querySelector('input'), edit(checked) {
-    const input = w.document.querySelector('input');
+  return { w, page, state, checkbox: w.document.querySelector('tbody input'), edit(checked) {
+    const input = w.document.querySelector('tbody input');
     input.checked = checked;
     input.dispatchEvent(new w.Event('change'));
   } };
@@ -73,6 +73,7 @@ async function fixture(options = {}) {
 
 async function main() {
   const f = await fixture();
+  assert(f.page.enableCheckbox.checked, 'Legacy configurations remain enabled');
   assert(!f.checkbox.disabled);
   assert.equal(f.w.document.querySelectorAll('img').length, 0);
   assert(!/passwall|ad filtering/i.test(f.w.document.querySelector('.passipv6').textContent));
@@ -165,9 +166,57 @@ async function main() {
   assert(timeout.page.error.textContent.includes('could not be confirmed'));
   const readonly = await fixture({ writable: false });
   assert(readonly.checkbox.disabled);
+  assert(readonly.page.enableCheckbox.disabled);
   await assert.rejects(() => readonly.page.handleSaveApply(), /Permission denied/);
   f.state.failRefresh = true; await f.page.refresh();
   assert(f.page.error.textContent.includes('choices have been kept'));
+
+  const toggle = (f, enabled) => {
+    f.page.enableCheckbox.checked = enabled;
+    f.page.enableCheckbox.dispatchEvent(new f.w.Event('change'));
+  };
+  const off = await fixture();
+  toggle(off, false);
+  off.page.enableCheckbox.focus();
+  await off.page.refresh();
+  assert.equal(off.w.document.activeElement, off.page.enableCheckbox);
+  assert(!off.page.enableCheckbox.checked);
+  assert.equal(off.page.message.textContent, 'Unsaved changes.');
+  await off.page.handleReset();
+  assert(off.page.enableCheckbox.checked);
+  toggle(off, false);
+  await off.page.handleSave();
+  assert.equal(off.state.enabled, '0');
+  assert.equal(off.state.applies, 0);
+  assert.equal(off.page.message.textContent, 'Saved. Not yet applied.');
+  off.state.status = { enabled: false, applied: false, active: true, ra_ready: false, mac: [MAC] };
+  await off.page.handleSaveApply(null, '0');
+  assert(off.page.operation, 'A requested disable does not prove the rules and helper stopped');
+  assert(off.page.enableCheckbox.disabled);
+  off.state.status = { enabled: false, applied: true, active: false, ra_ready: false, mac: [MAC] };
+  await off.page.refresh();
+  assert(!off.page.operation);
+  assert.equal(off.page.message.textContent, 'PassIPV6 is disabled. The router uses its original network settings.');
+  assert(!off.checkbox.disabled, 'Allowlist remains editable while disabled');
+  off.edit(false);
+  assert.equal(off.page.message.textContent, 'Unsaved changes.');
+  await off.page.handleSave();
+  assert.equal(off.page.message.textContent, 'Saved. Not yet applied.');
+  await off.page.handleSaveApply(null, '0');
+  assert(off.page.operation, 'Disabled apply also confirms the saved allowlist');
+  off.state.status = { ...off.state.status, mac: [] };
+  await off.page.refresh();
+  assert(!off.page.operation);
+  const disabledReload = await fixture({ enabled: '0', status: off.state.status,
+    stored: [], pending: { kind: 'apply', enabled: false, target: [], committed: true, expires: Date.now() + 30000 } });
+  assert(!disabledReload.page.operation);
+  assert(!disabledReload.page.enableCheckbox.checked);
+  toggle(off, true);
+  await off.page.handleSaveApply(null, '0');
+  assert(off.page.operation, 'Enabling waits for active filtering and RA delivery');
+  off.state.status = { enabled: true, applied: true, active: true, ra_ready: true, mac: [] };
+  await off.page.refresh();
+  assert(!off.page.operation);
 
   f.w.eval(axe.source);
   const results = await f.w.axe.run(f.w.document, {

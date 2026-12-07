@@ -145,3 +145,95 @@ finally:
 wait_applied()
 assert rules() == before
 print('PASS: package file changes replace the helper without removing the policy', flush=True)
+
+
+def set_enabled(value):
+    run('uci', 'set', 'passipv6.main.enabled=' + value)
+    run('uci', 'commit', 'passipv6')
+
+
+def assert_disabled():
+    s = status()
+    assert s['enabled'] is False and s['applied'] and not s['active'] and not s['ra_ready'], s
+    assert helper_pid() is None
+    assert not pathlib.Path('/var/run/passipv6/ra-active.json').exists()
+    tables = json.loads(run('nft', '-j', 'list', 'tables').stdout)['nftables']
+    assert not any(e.get('table', {}).get('name') == 'passipv6' for e in tables)
+    services = json.loads(run('ubus', 'call', 'service', 'list', '{"name":"passipv6"}').stdout)
+    assert not services.get('passipv6', {}).get('instances', {}).get('ra')
+
+
+allowlist = run('uci', 'get', 'passipv6.main.mac').stdout
+unrelated = run('nft', '-s', 'list', 'table', 'inet', 'fw4').stdout
+checkpoint = pathlib.Path('/etc/passipv6/last-good.json').read_bytes()
+nft_binary = pathlib.Path('/usr/sbin/nft')
+nft_real = nft_binary.with_suffix('.real')
+nft_binary.rename(nft_real)
+try:
+    nft_binary.write_text('#!/bin/sh\ncase "$*" in *--file*) exit 1 ;; esac\nexec /usr/sbin/nft.real "$@"\n')
+    nft_binary.chmod(0o755)
+    set_enabled('0')
+    assert run('/usr/libexec/passipv6', 'reload', check=False).returncode != 0
+    assert rules() == before and helper_pid() is not None
+    assert pathlib.Path('/etc/passipv6/last-good.json').read_bytes() == checkpoint
+    assert not status()['applied']
+finally:
+    nft_binary.unlink()
+    nft_real.rename(nft_binary)
+run('/usr/libexec/passipv6', 'reload')
+assert_disabled()
+assert run('uci', 'get', 'passipv6.main.mac').stdout == allowlist
+print('PASS: failed disable retains both tables, helper and recovery state; retry removes the policy', flush=True)
+
+for action in ['reload', 'restart']:
+    run('/etc/init.d/firewall', action)
+    assert_disabled()
+run('/etc/init.d/passipv6', 'restart')
+assert_disabled()
+processes = [subprocess.Popen(['/usr/libexec/passipv6', 'reload']) for _ in range(3)]
+assert all(p.wait(timeout=15) == 0 for p in processes)
+assert_disabled()
+print('PASS: disabled service stays stopped across firewall and service lifecycle and concurrent reapply', flush=True)
+
+run('uci', 'set', 'firewall.@defaults[0].flow_offloading_hw=1')
+run('uci', 'set', 'network.lan.device=missing-bridge')
+run('uci', 'commit', 'firewall')
+run('uci', 'commit', 'network')
+try:
+    run('/usr/libexec/passipv6', 'check')
+    run('/usr/libexec/passipv6', 'reload')
+    assert_disabled()
+    assert json.loads(run('ubus', 'call', 'luci.passipv6', 'devices').stdout)['devices']
+finally:
+    run('uci', 'set', 'firewall.@defaults[0].flow_offloading_hw=0')
+    run('uci', 'set', 'network.lan.device=br-lan')
+    run('uci', 'commit', 'firewall')
+    run('uci', 'commit', 'network')
+print('PASS: disable and offline allowlist discovery do not require a supported filtering path', flush=True)
+
+checkpoint = pathlib.Path('/etc/passipv6/last-good.json').read_bytes()
+helper.rename(real)
+try:
+    helper.write_text('#!/bin/sh\nexit 1\n')
+    helper.chmod(0o755)
+    set_enabled('1')
+    assert run('/usr/libexec/passipv6', 'reload', check=False).returncode != 0
+    assert helper_pid() is None and not status()['applied']
+    assert pathlib.Path('/etc/passipv6/last-good.json').read_bytes() == checkpoint
+finally:
+    helper.unlink()
+    real.rename(helper)
+run('/usr/libexec/passipv6', 'reload')
+assert status()['applied'] and status()['ra_ready']
+assert rules() == before
+assert run('nft', '-s', 'list', 'table', 'inet', 'fw4').stdout == unrelated
+print('PASS: failed enable restores disabled state; retry restores the preserved allowlist without changing fw4', flush=True)
+
+os.kill(helper_pid(), signal.SIGSTOP)
+set_enabled('0')
+run('/usr/libexec/passipv6', 'reload')
+assert_disabled()
+set_enabled('1')
+run('/usr/libexec/passipv6', 'reload')
+assert status()['applied'] and status()['ra_ready']
+print('PASS: disabling stops even a suspended helper and re-enabling restores confirmed protection', flush=True)

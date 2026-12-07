@@ -3,7 +3,7 @@ set -eu
 umask 077
 case "${1:-}" in
 	check) exec /usr/bin/ucode /usr/share/passipv6/run.uc check ;;
-	reload|remove) ;;
+	reload|remove|stop) ;;
 	*) exit 2 ;;
 esac
 exec /usr/bin/flock -x /var/run/passipv6.lock /usr/bin/ucode /usr/share/passipv6/run.uc "$1"

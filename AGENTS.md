@@ -17,6 +17,10 @@ Reconnect affected clients once after upgrade or permission changes to refresh
 cached routes and DNS; real iOS behavior requires explicit acceptance testing.
 Traffic switched entirely downstream is outside this control.
 Initial policy is enabled with an empty allowlist. IPv4 remains available.
+Version 1.3.0 adds an enabled flag (missing means enabled). Applying disabled
+removes both owned tables and stops the RA helper, preserving the editable
+allowlist and original router configuration. Disabled state survives lifecycle
+events and upgrades; Save alone does not change running policy.
 
 ## Confirmed target
 
@@ -56,6 +60,9 @@ Initial policy is enabled with an empty allowlist. IPv4 remains available.
   control socket does not add RPC write privileges.
 - Ordinary Save & Apply reloads only this service. The fw4 include must not reload
   fw4 or unrelated services, avoiding recursion and lock-order deadlocks.
+- Service registration uses procd ubus under the policy writer lock. Do not
+  acquire rc.common procd locks from the apply path. Program replacement waits
+  for the old instance to exit before preparing the new helper.
 - Do not reboot the live router or restart Passwall/adblock-fast for testing.
   Exercise disruptive lifecycle scenarios in an isolated environment first.
 - RPC permissions are limited to plugin configuration, read-only queries and a

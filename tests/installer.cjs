@@ -76,40 +76,47 @@ ucode() {
  if [ "$1" = -L ]; then
   [ "$4" = check ] && [ "$5" = "\${2%/usr/share/ucode}/usr/libexec/passipv6-ra" ] || return 1
   printf 'check\\n' >> "$CASE_ROOT/order"; [ "$CASE" != capability ];
- else printf 'status\\n' >> "$CASE_ROOT/order"; [ "$CASE" != inactive ]; fi
+ else
+  printf 'status\\n' >> "$CASE_ROOT/order"
+  [ "$CASE" != inactive ] || return 1
+  case "$CASE" in disabled*) printf disabled ;; *) printf enabled ;; esac
+ fi
 }
 `;
 
-for (const scenario of ['new', 'upgrade', 'repeat', 'future', 'uclient', 'nonroot', 'distro', 'arch', 'snapshot', 'old', 'dependencies', 'duplicate', 'missing', 'checksum', 'download', 'capability', 'solve', 'install', 'inactive']) {
+for (const scenario of ['new', 'upgrade', 'repeat', 'disabled', 'disabled-repeat', 'future', 'uclient', 'nonroot', 'distro', 'arch', 'snapshot', 'old', 'dependencies', 'duplicate', 'missing', 'checksum', 'download', 'capability', 'solve', 'install', 'inactive']) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'passipv6-install-test-'));
   try {
     const installer = path.join(root, 'install.sh');
     fs.writeFileSync(installer, source);
     fs.writeFileSync(path.join(root, 'unrelated.apk'), 'keep');
-    if (scenario !== 'new') fs.writeFileSync(path.join(root, 'config'), 'network lan\nmac 02:00:00:00:00:0a');
+    const config = 'network lan\nmac 02:00:00:00:00:0a' + (scenario.startsWith('disabled') ? '\nenabled 0' : '');
+    if (scenario !== 'new') fs.writeFileSync(path.join(root, 'config'), config);
     fs.writeFileSync(path.join(root, 'program'), scenario === 'repeat' ? 'damaged' : '1.0.0-r2');
     const run = () => spawnSync('bash', ['-c', stubs + '\n. ' + quote(installer)], {
       env: { ...process.env, CASE: scenario, CASE_ROOT: root }, encoding: 'utf8'
     });
     const result = run();
     assert.ifError(result.error);
-    const success = ['new', 'upgrade', 'repeat', 'future', 'uclient'].includes(scenario);
+    const success = ['new', 'upgrade', 'repeat', 'disabled', 'disabled-repeat', 'future', 'uclient'].includes(scenario);
     assert.equal(result.status === 0, success, scenario + ': ' + result.stderr);
     assert.equal(fs.readFileSync(path.join(root, 'unrelated.apk'), 'utf8'), 'keep');
     assert(!fs.readdirSync(root).some(name => name.startsWith('work.')), scenario + ': leaked temp directory');
-    if (scenario !== 'new') assert.equal(fs.readFileSync(path.join(root, 'config'), 'utf8'), 'network lan\nmac 02:00:00:00:00:0a');
+    if (scenario !== 'new') assert.equal(fs.readFileSync(path.join(root, 'config'), 'utf8'), config);
     const order = fs.existsSync(path.join(root, 'order')) ? fs.readFileSync(path.join(root, 'order'), 'utf8').trim().split('\n') : [];
     assert.equal(order.includes('install'), success || ['install', 'inactive'].includes(scenario));
     if (success) {
+      assert(result.stdout.includes(scenario.startsWith('disabled') ? 'installed and disabled.' : 'installed and enabled.'));
+      if (scenario.startsWith('disabled')) assert(!result.stdout.includes('Reconnect affected devices'));
       assert.deepEqual(order, ['extract', 'check', 'simulate', 'install', 'status']);
       assert.equal(fs.readFileSync(path.join(root, 'transport'), 'utf8'), (scenario === 'uclient' ? 'uclient\n' : 'curl\n').repeat(3));
       assert.equal(fs.readFileSync(path.join(root, 'program'), 'utf8'), '1.0.1-r1');
     }
-    if (scenario === 'repeat') {
+    if (scenario === 'repeat' || scenario === 'disabled-repeat') {
       fs.writeFileSync(path.join(root, 'program'), 'damaged again');
       assert.equal(run().status, 0);
       assert.equal(fs.readFileSync(path.join(root, 'program'), 'utf8'), '1.0.1-r1');
-      assert.equal(fs.readFileSync(path.join(root, 'config'), 'utf8'), 'network lan\nmac 02:00:00:00:00:0a');
+      assert.equal(fs.readFileSync(path.join(root, 'config'), 'utf8'), config);
     }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

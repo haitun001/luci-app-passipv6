@@ -1,2 +1,3 @@
 config passipv6 'main'
+	option enabled '1'
 	option network 'lan'

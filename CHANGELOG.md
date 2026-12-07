@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0
+
+- 主界面增加“启用 PassIPV6”复选框。禁用并应用后撤除插件规则并停止 RA 辅助进程，路由器按原有配置运行。
+- 禁用时保留并允许编辑白名单；重新启用并应用后恢复现有策略。旧配置和首次安装仍默认启用。
+- 保存应用同时确认开关、实际过滤和进程状态；升级、重装及开机恢复保留已经应用的禁用状态。
+- Add an Enable PassIPV6 checkbox. Applying a disabled configuration removes the plugin's tables and stops its RA helper, leaving the router's original configuration in control.
+- Keep the allowlist editable while disabled. Re-enabling restores the existing policy; legacy configurations and new installations default to enabled.
+- Confirm the requested state against live filtering and service state, and preserve disabled configurations across upgrades, reinstalls and reboot recovery.
+
 ## 1.2.0
 
 - 将 IPv6 白名单明确为路由访问权限，保留同一 LAN 设备之间的 IPv6 通信、组播发现和单播回复。

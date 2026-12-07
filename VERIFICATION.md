@@ -1,5 +1,36 @@
 # Verification
 
+## 1.3.0
+
+- UI regression tests cover the master checkbox, legacy default, save-only,
+  disabled allowlist editing, confirmation of both settings, reload recovery,
+  stale responses, permissions and keyboard focus. UI/installer fixtures,
+  metadata/translations, native ucode policy tests and sanitized RA tests passed.
+- An isolated ImmortalWrt 25.12.1 / Linux 6.12.94 VM confirmed native multicast
+  RA reaches both clients with the policy disabled, and a previously denied
+  client obtains DHCPv6 leases and routes IPv6. Re-enabling blocks DHCPv6 again.
+  Existing real-OFFLOAD TCP/UDP revocation, LAN discovery across bridge ports,
+  NDP/DAD, multicast snooping on/off and unrelated-table tests passed.
+- Native lifecycle tests passed for removing both tables, stopping the helper
+  including a suspended process, retaining the allowlist, disabled discovery
+  without a usable bridge, and disabled preflight with unsupported offload.
+  Concurrent reapply, firewall reload/restart, helper failure/recovery, changed
+  program replacement, failed disable, failed enable and commit rollback passed.
+  The procd process transition waits for termination before opening the new
+  helper control socket; service calls do not acquire init-script locks.
+- Native LuCI Save-only retained enabled filtering. Save & Apply immediately
+  announced progress and confirmed disabled state after the native reload, with
+  editable retained allowlist entries. Disabled same-version APK reinstall
+  preserved configuration and remained disabled. Bootstrap-theme page-scope
+  axe WCAG 2.2 AA checks passed in English.
+- Native upgrade from published 1.2.0-r1 with no enable option preserved the
+  configuration exactly and confirmed enabled filtering and RA readiness.
+  Reboot with the disabled configuration recovered with both tables absent,
+  no helper process and the allowlist preserved.
+- These are isolated tests, not production deployment or physical-client
+  acceptance. Additional release and deployment results are recorded below as
+  they are completed; previous iOS/HomePod limitations still apply.
+
 ## 1.2.0
 
 - The policy now permits IPv6 between LAN peers while denying unauthorized
