@@ -36,9 +36,31 @@
 - The versioned installer passed native APK reinstall in both enabled and
   disabled states using locally supplied checksummed candidate downloads. It
   reported the correct state and preserved configuration in both cases.
-- These are isolated tests, not production deployment or physical-client
-  acceptance. Additional release and deployment results are recorded below as
-  they are completed; previous iOS/HomePod limitations still apply.
+- Main and 1.3.0 tag CI passed. The immutable public Release contains both APKs,
+  the versioned installer and SHA256SUMS; all downloaded assets matched. The
+  public latest installer also passed a disabled reinstall in the isolated VM.
+- The public latest installer upgraded the reference router from 1.2.0-r1 to
+  1.3.0-r1, preserving its plugin configuration exactly. Active/applied/RA-ready
+  status, IPv4 HTTPS and local DNS passed. The immediate post-install comparison
+  found unchanged unrelated rule structure and tracked service PIDs.
+- A separate native LuCI session verified disable and re-enable on production,
+  confirming both tables and the helper absent while disabled, the allowlist
+  retained and editable, and enabled/applied/RA-ready status after re-enabling.
+  The final setting is enabled. Against the baseline immediately before these
+  toggles, unrelated configuration, rule structure and tracked PIDs were unchanged.
+  Material-theme page-scope axe WCAG 2.2 AA checks passed in English at 1920px
+  and Simplified Chinese at 320px, without horizontal overflow; apply progress
+  appeared immediately and completed with the actual state.
+- During the broader production verification window, changes to HomeProxy
+  configuration and dnsmasq/cron PIDs were observed, including process/rule
+  changes before the plugin upgrade. Their source was not traced. Do not infer
+  that every unrelated setting/process stayed constant throughout this session.
+  Network, DHCP and firewall configuration hashes were preserved; dynamic set
+  members and counters were excluded from rule-structure comparisons.
+- No new physical iOS/HomePod acceptance was performed. The isolated packet
+  tests and successful production deployment do not extend previous hardware
+  compatibility claims. Temporary build/VM dependencies and staging are cleaned
+  after verification; final published packages and source records are retained.
 
 ## 1.2.0
 

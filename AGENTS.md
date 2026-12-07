@@ -149,4 +149,8 @@ References:
 - Version 1.3.0 adds the persistent master checkbox. Isolated native tests verify
   complete disable, editable retained allowlists, native RA/DHCPv6/routing
   restoration, failure rollback, hotplug, both reboot states and legacy upgrade.
-  Keep production/release evidence separate from those isolated checks.
+  The public 1.3.0 Release and bootstrap passed checksum verification and a
+  production upgrade from 1.2.0. Native LuCI disable/re-enable passed with the
+  allowlist preserved and the final setting enabled. Separate production and
+  isolated evidence, including concurrent unrelated runtime changes, is recorded
+  in VERIFICATION.md; no additional physical-client acceptance is implied.
