@@ -146,3 +146,7 @@ References:
   checksums. The public latest bootstrap passed a production same-version
   reinstall after the direct upgrade, preserving configuration, the allowlist
   and tracked service PIDs while confirming active filtering and RA readiness.
+- Version 1.3.0 adds the persistent master checkbox. Isolated native tests verify
+  complete disable, editable retained allowlists, native RA/DHCPv6/routing
+  restoration, failure rollback, hotplug, both reboot states and legacy upgrade.
+  Keep production/release evidence separate from those isolated checks.

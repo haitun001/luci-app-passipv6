@@ -22,11 +22,15 @@
   announced progress and confirmed disabled state after the native reload, with
   editable retained allowlist entries. Disabled same-version APK reinstall
   preserved configuration and remained disabled. Bootstrap-theme page-scope
-  axe WCAG 2.2 AA checks passed in English.
+  axe WCAG 2.2 AA checks passed in English and Simplified Chinese, including a
+  320px mobile viewport without horizontal overflow and keyboard toggling.
 - Native upgrade from published 1.2.0-r1 with no enable option preserved the
   configuration exactly and confirmed enabled filtering and RA readiness.
   Reboot with the disabled configuration recovered with both tables absent,
   no helper process and the allowlist preserved.
+- Enabled reboot recovery and disabled net hotplug passed. Native uninstall
+  removed the owned tables/include without changing fw4; reinstall preserved
+  the populated configuration and restored confirmed filtering and RA delivery.
 - These are isolated tests, not production deployment or physical-client
   acceptance. Additional release and deployment results are recorded below as
   they are completed; previous iOS/HomePod limitations still apply.
