@@ -33,6 +33,9 @@
 - Enabled reboot recovery and disabled net hotplug passed. Native uninstall
   removed the owned tables/include without changing fw4; reinstall preserved
   the populated configuration and restored confirmed filtering and RA delivery.
+- The versioned installer passed native APK reinstall in both enabled and
+  disabled states using locally supplied checksummed candidate downloads. It
+  reported the correct state and preserved configuration in both cases.
 - These are isolated tests, not production deployment or physical-client
   acceptance. Additional release and deployment results are recorded below as
   they are completed; previous iOS/HomePod limitations still apply.
