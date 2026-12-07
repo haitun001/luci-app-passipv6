@@ -378,7 +378,8 @@ function reload() {
 			setService(true, config.network);
 			// Install the multicast guard even when netifd has not created the bridge yet.
 			if (index(ctx.devices, ctx.bridge) < 0) {
-				if (!ownTable('inet') || !ownTable('bridge')) nftApply(renderRules(config, ctx));
+				if (previous?.enabled !== false && (!ownTable('inet') || !ownTable('bridge')))
+					nftApply(renderRules(config, ctx));
 				die('The managed LAN bridge is not available yet');
 			}
 			let snapshot = { bridge: ctx.bridge, mac: config.mac, generation: (readJSON(raActive)?.generation ?? 0) + 1 };

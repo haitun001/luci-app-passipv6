@@ -211,6 +211,26 @@ finally:
     run('uci', 'commit', 'network')
 print('PASS: disable and offline allowlist discovery do not require a supported filtering path', flush=True)
 
+run('uci', 'set', 'network.passipv6_test=device')
+run('uci', 'set', 'network.passipv6_test.name=br-p6-missing')
+run('uci', 'set', 'network.passipv6_test.type=bridge')
+run('uci', 'set', 'network.lan.device=br-p6-missing')
+run('uci', 'commit', 'network')
+try:
+    set_enabled('1')
+    assert run('/usr/libexec/passipv6', 'reload', check=False).returncode != 0
+    assert helper_pid() is None
+    assert run('nft', 'list', 'table', 'bridge', 'passipv6', check=False).returncode != 0
+    assert run('nft', 'list', 'table', 'inet', 'passipv6', check=False).returncode != 0
+finally:
+    run('uci', 'delete', 'network.passipv6_test')
+    run('uci', 'set', 'network.lan.device=br-lan')
+    run('uci', 'commit', 'network')
+    set_enabled('0')
+    run('/usr/libexec/passipv6', 'reload')
+assert_disabled()
+print('PASS: enabling without a live bridge retains the previously disabled policy', flush=True)
+
 checkpoint = pathlib.Path('/etc/passipv6/last-good.json').read_bytes()
 helper.rename(real)
 try:

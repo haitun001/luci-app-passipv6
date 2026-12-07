@@ -16,6 +16,8 @@
   without a usable bridge, and disabled preflight with unsupported offload.
   Concurrent reapply, firewall reload/restart, helper failure/recovery, changed
   program replacement, failed disable, failed enable and commit rollback passed.
+  Enabling while a configured bridge is absent preserves the previously
+  disabled state, including absence of the partial startup multicast guard.
   The procd process transition waits for termination before opening the new
   helper control socket; service calls do not acquire init-script locks.
 - Native LuCI Save-only retained enabled filtering. Save & Apply immediately
